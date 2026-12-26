@@ -40,7 +40,9 @@ jobs:
 
       - name: Install npm deps
         working-directory: mobile
-        run: npm install
+        run: |
+          npm install
+          npm install --no-save @tauri-apps/api@2.12.4
 
       - name: Initialize Android project
         working-directory: mobile
