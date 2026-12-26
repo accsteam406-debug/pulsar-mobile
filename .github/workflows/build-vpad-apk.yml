@@ -26,10 +26,23 @@ jobs:
         with:
           node-version: 20
 
-      - name: Accept Android SDK licenses
+      - name: Prepare Android SDK PATH & licenses
         run: |
-          yes | sdkmanager --licenses >/dev/null || true
-          sdkmanager --list_installed
+          SDK_ROOT="${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}"
+          for dir in \
+            "$SDK_ROOT/cmdline-tools/latest/bin" \
+            "$SDK_ROOT/cmdline-tools/bin" \
+            "$SDK_ROOT/platform-tools"; do
+            [ -d "$dir" ] && echo "$dir" >> "$GITHUB_PATH"
+          done
+          SDKMANAGER="$(command -v sdkmanager || find "$SDK_ROOT" -maxdepth 4 -name sdkmanager -type f 2>/dev/null | head -n 1)"
+          if [ -n "$SDKMANAGER" ]; then
+            echo "$(dirname "$SDKMANAGER")" >> "$GITHUB_PATH"
+            yes | "$SDKMANAGER" --licenses >/dev/null || true
+            "$SDKMANAGER" --list_installed || true
+          else
+            echo "sdkmanager not found under $SDK_ROOT; continuing with existing env"
+          fi
 
       - name: Check vpad.js syntax
         run: node --check mobile/ui/js/session/vpad.js
