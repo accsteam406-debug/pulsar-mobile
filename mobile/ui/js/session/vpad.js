@@ -1,9 +1,10 @@
 /**
  * vpad.js — on-screen (touch) game controller, game mode only.
  *
- * A Moonlight-style translucent layer over the video: two analog sticks (+ L3/R3), a
- * D-pad, A/B/X/Y, LB/RB, LT/RT (digital, full pull), Select / Guide / Start. Toggled
- * from the overlay's Controllers section ("On-screen controller"; remembered per phone).
+ * PS Remote Play-inspired translucent layer over the video: angled L2/L1 & R2/R1
+ * shoulders, D-pad, △/○/✕/□ face diamond, analog sticks (+ L3/R3), and a bottom
+ * utility bar (overlay, SHARE, PS, OPTIONS, mic mute, close). Toggled from the
+ * overlay's Controllers section ("On-screen controller"; remembered per phone).
  *
  * Wire: `send_gamepad` (input_cmds.rs) → `InputEvent::GamepadSlot` on the ACTIVE pane's
  * host, as an Xbox-family pad at host slot VPAD_IDX. Physical pads (pad_feed.rs) take
@@ -40,6 +41,7 @@ const _st = { buttons: 0, lx: 0, ly: 0, rx: 0, ry: 0, lt: 0, rt: 0 };
 let _dirty = false;
 let _raf = 0;
 let _keepalive = null;
+let _micMuted = false;
 
 function _loadPref() {
 	try { return localStorage.getItem(LS_ON) === '1'; } catch (_) { return false; }
@@ -148,19 +150,54 @@ function _wireStick(base, setAxes) {
 	base.addEventListener('pointercancel', up);
 }
 
+function _emitBus(event, payload) {
+	const bus = window.__pulsarBus;
+	if (bus && typeof bus.emit === 'function') {
+		try { bus.emit(event, payload); } catch (_) {}
+	}
+}
+
+function _wireBarActions() {
+	const settingsBtn = _layer.querySelector('[data-bar="settings"]');
+	const micBtn = _layer.querySelector('[data-bar="mic"]');
+	const closeBtn = _layer.querySelector('[data-bar="close"]');
+
+	settingsBtn?.addEventListener('pointerdown', (e) => {
+		e.preventDefault();
+		_emitBus('toggle-overlay');
+	});
+
+	micBtn?.addEventListener('pointerdown', (e) => {
+		e.preventDefault();
+		_micMuted = !_micMuted;
+		micBtn.classList.toggle('muted', _micMuted);
+		micBtn.setAttribute('aria-pressed', _micMuted ? 'true' : 'false');
+		_emitBus('mic-mute-changed', { muted: _micMuted });
+		if (hasTauri) invoke('set_mic_muted', { muted: _micMuted }).catch(() => {});
+	});
+
+	closeBtn?.addEventListener('pointerdown', (e) => {
+		e.preventDefault();
+		_emitBus('leave-session');
+		if (hasTauri) invoke('leave_session', { slot: _curSlot() }).catch(() => {});
+	});
+}
+
 function _build() {
 	if (_layer) return;
 	_injectStyles();
 	_layer = document.querySelector('.gamepad-layer') || document.createElement('div');
-	_layer.className = 'gamepad-layer';
+	_layer.className = 'gamepad-layer ps-remote-hud';
 	_layer.setAttribute('aria-hidden', 'true');
 	_layer.innerHTML = [
-		'<div class="vp-ctl vp-pill vp-lt" data-trig="l">LT</div>',
-		'<div class="vp-ctl vp-pill vp-lb" data-btn="LB">LB</div>',
-		'<div class="vp-ctl vp-pill vp-rb" data-btn="RB">RB</div>',
-		'<div class="vp-ctl vp-pill vp-rt" data-trig="r">RT</div>',
-		'<div class="vp-ctl vp-stick vp-ls" data-stick="l"><div class="vp-knob"></div></div>',
-		'<div class="vp-ctl vp-small vp-l3" data-btn="L3">L3</div>',
+		'<div class="vp-shoulders vp-shoulders-l">',
+		'<div class="vp-ctl vp-tear vp-l2" data-trig="l">L2</div>',
+		'<div class="vp-ctl vp-tear vp-l1" data-btn="LB">L1</div>',
+		'</div>',
+		'<div class="vp-shoulders vp-shoulders-r">',
+		'<div class="vp-ctl vp-tear vp-r2" data-trig="r">R2</div>',
+		'<div class="vp-ctl vp-tear vp-r1" data-btn="RB">R1</div>',
+		'</div>',
 		'<div class="vp-dpad">',
 		'<div class="vp-ctl vp-dir vp-up" data-btn="UP">▲</div>',
 		'<div class="vp-ctl vp-dir vp-left" data-btn="LEFT">◀</div>',
@@ -168,17 +205,26 @@ function _build() {
 		'<div class="vp-ctl vp-dir vp-down" data-btn="DOWN">▼</div>',
 		'</div>',
 		'<div class="vp-abxy">',
-		'<div class="vp-ctl vp-face vp-y" data-btn="Y">Y</div>',
-		'<div class="vp-ctl vp-face vp-x" data-btn="X">X</div>',
-		'<div class="vp-ctl vp-face vp-b" data-btn="B">B</div>',
-		'<div class="vp-ctl vp-face vp-a" data-btn="A">A</div>',
+		'<div class="vp-ctl vp-face vp-y" data-btn="Y">△</div>',
+		'<div class="vp-ctl vp-face vp-x" data-btn="X">□</div>',
+		'<div class="vp-ctl vp-face vp-b" data-btn="B">○</div>',
+		'<div class="vp-ctl vp-face vp-a" data-btn="A">✕</div>',
 		'</div>',
+		'<div class="vp-ctl vp-stick vp-ls" data-stick="l"><div class="vp-knob"></div></div>',
+		'<div class="vp-ctl vp-small vp-l3" data-btn="L3">L3</div>',
 		'<div class="vp-ctl vp-stick vp-rs" data-stick="r"><div class="vp-knob"></div></div>',
 		'<div class="vp-ctl vp-small vp-r3" data-btn="R3">R3</div>',
-		'<div class="vp-mid">',
-		'<div class="vp-ctl vp-small" data-btn="BACK">⧉</div>',
-		'<div class="vp-ctl vp-small" data-btn="GUIDE">◉</div>',
-		'<div class="vp-ctl vp-small" data-btn="START">≡</div>',
+		'<div class="vp-bottom-bar">',
+		'<button type="button" class="vp-bar-btn" data-bar="settings" aria-label="Settings">⚙</button>',
+		'<div class="vp-bar-center">',
+		'<div class="vp-ctl vp-sys" data-btn="BACK"><span class="vp-sys-lbl">SHARE</span><span class="vp-sys-ico">⧉</span></div>',
+		'<div class="vp-ctl vp-sys vp-ps" data-btn="GUIDE" aria-label="PS">PS</div>',
+		'<div class="vp-ctl vp-sys" data-btn="START"><span class="vp-sys-lbl">OPTIONS</span><span class="vp-sys-ico">≡</span></div>',
+		'</div>',
+		'<div class="vp-bar-right">',
+		'<button type="button" class="vp-bar-btn" data-bar="mic" aria-pressed="false" aria-label="Mute mic">🎙</button>',
+		'<button type="button" class="vp-bar-btn" data-bar="close" aria-label="Close">✕</button>',
+		'</div>',
 		'</div>',
 	].join('');
 	_layer.querySelectorAll('[data-btn]').forEach((el) => {
@@ -195,6 +241,7 @@ function _build() {
 			if (left) { _st.lx = x; _st.ly = y; } else { _st.rx = x; _st.ry = y; }
 		});
 	});
+	_wireBarActions();
 	// No context menu / text selection from a long press on a control.
 	_layer.addEventListener('contextmenu', (e) => e.preventDefault());
 	if (!_layer.parentNode) document.body.appendChild(_layer);
@@ -271,10 +318,10 @@ function _injectStyles() {
 	style.id = 'vpad-styles';
 	style.textContent = `
 .gamepad-layer {
-	--vp-l: max(16px, env(safe-area-inset-left, 0px));
-	--vp-r: max(16px, env(safe-area-inset-right, 0px));
-	--vp-t: max(10px, env(safe-area-inset-top, 0px));
-	--vp-b: max(12px, env(safe-area-inset-bottom, 0px));
+	--vp-l: max(18px, env(safe-area-inset-left, 0px));
+	--vp-r: max(18px, env(safe-area-inset-right, 0px));
+	--vp-t: max(14px, env(safe-area-inset-top, 0px));
+	--vp-b: max(10px, env(safe-area-inset-bottom, 0px));
 	user-select: none;
 	-webkit-user-select: none;
 }
@@ -283,55 +330,101 @@ function _injectStyles() {
 	pointer-events: auto;
 	touch-action: none;
 	display: flex; align-items: center; justify-content: center;
-	background: oklch(0.16 0.01 268 / 0.34);
-	border: 1.5px solid oklch(1 0 0 / 0.3);
-	color: oklch(0.97 0 0 / 0.85);
-	font: 700 15px var(--font-sans);
+	background: oklch(0.98 0 0 / 0.08);
+	border: 1.5px solid oklch(0.98 0 0 / 0.55);
+	color: oklch(0.99 0 0 / 0.94);
+	font: 700 16px var(--font-sans);
+	backdrop-filter: blur(2px);
 	-webkit-tap-highlight-color: transparent;
 }
-.gamepad-layer .vp-ctl.on { background: oklch(0.78 0.13 210 / 0.5); border-color: oklch(0.85 0.12 210 / 0.8); }
-.gamepad-layer .vp-pill { width: 64px; height: 38px; border-radius: 12px; top: var(--vp-t); font-size: 13px; }
-.gamepad-layer .vp-lt { left: var(--vp-l); }
-.gamepad-layer .vp-lb { left: calc(var(--vp-l) + 74px); }
-.gamepad-layer .vp-rb { right: calc(var(--vp-r) + 74px); }
-.gamepad-layer .vp-rt { right: var(--vp-r); }
-.gamepad-layer .vp-stick { width: 120px; height: 120px; border-radius: 50%; }
-.gamepad-layer .vp-ls { left: calc(var(--vp-l) + 12px); bottom: calc(var(--vp-b) + 118px); }
-.gamepad-layer .vp-rs { right: calc(var(--vp-r) + 150px); bottom: var(--vp-b); width: 110px; height: 110px; }
+.gamepad-layer .vp-ctl.on {
+	background: oklch(0.78 0.13 210 / 0.48);
+	border-color: oklch(0.88 0.12 210 / 0.9);
+}
+.gamepad-layer .vp-shoulders {
+	position: absolute;
+	top: var(--vp-t);
+	display: flex;
+	align-items: center;
+	gap: 14px;
+}
+.gamepad-layer .vp-shoulders-l { left: var(--vp-l); transform: rotate(-32deg); transform-origin: top left; }
+.gamepad-layer .vp-shoulders-r { right: var(--vp-r); flex-direction: row-reverse; transform: rotate(32deg); transform-origin: top right; }
+.gamepad-layer .vp-tear {
+	position: relative;
+	width: 72px; height: 72px;
+	border-radius: 50% 50% 50% 14%;
+	font-size: 16px;
+}
+.gamepad-layer .vp-shoulders-r .vp-tear { border-radius: 50% 50% 14% 50%; }
+.gamepad-layer .vp-dpad {
+	position: absolute; width: 152px; height: 152px;
+	left: var(--vp-l); top: 39%; transform: translateY(-50%);
+}
+.gamepad-layer .vp-dir { width: 52px; height: 52px; border-radius: 14px; font-size: 16px; }
+.gamepad-layer .vp-up    { left: 50px; top: 0; }
+.gamepad-layer .vp-down  { left: 50px; bottom: 0; }
+.gamepad-layer .vp-left  { left: 0; top: 50px; }
+.gamepad-layer .vp-right { right: 0; top: 50px; }
+.gamepad-layer .vp-abxy {
+	position: absolute; width: 164px; height: 164px;
+	right: var(--vp-r); top: 39%; transform: translateY(-50%);
+}
+.gamepad-layer .vp-face { width: 54px; height: 54px; border-radius: 50%; font-size: 20px; }
+.gamepad-layer .vp-y { left: 55px; top: 0; }
+.gamepad-layer .vp-a { left: 55px; bottom: 0; }
+.gamepad-layer .vp-x { left: 0; top: 55px; }
+.gamepad-layer .vp-b { right: 0; top: 55px; }
+.gamepad-layer .vp-stick {
+	width: 96px; height: 96px; border-radius: 50%;
+	background: oklch(0.98 0 0 / 0.04);
+	border-style: dashed;
+}
+.gamepad-layer .vp-ls { left: calc(var(--vp-l) + 172px); bottom: calc(var(--vp-b) + 74px); }
+.gamepad-layer .vp-rs { right: calc(var(--vp-r) + 172px); bottom: calc(var(--vp-b) + 74px); }
 .gamepad-layer .vp-knob {
-	width: 50px; height: 50px; border-radius: 50%;
-	background: oklch(1 0 0 / 0.32);
+	width: 38px; height: 38px; border-radius: 50%;
+	background: oklch(1 0 0 / 0.34);
 	pointer-events: none;
 }
-.gamepad-layer .vp-small { width: 40px; height: 40px; border-radius: 50%; font-size: 13px; }
-.gamepad-layer .vp-l3 { left: var(--vp-l); bottom: calc(var(--vp-b) + 64px); }
-.gamepad-layer .vp-r3 { right: calc(var(--vp-r) + 270px); bottom: calc(var(--vp-b) + 4px); }
-.gamepad-layer .vp-dpad {
-	position: absolute; width: 120px; height: 120px;
-	left: calc(var(--vp-l) + 132px); bottom: var(--vp-b);
+.gamepad-layer .vp-small { width: 42px; height: 34px; border-radius: 10px; font-size: 12px; }
+.gamepad-layer .vp-l3 { left: calc(var(--vp-l) + 199px); bottom: calc(var(--vp-b) + 58px); }
+.gamepad-layer .vp-r3 { right: calc(var(--vp-r) + 199px); bottom: calc(var(--vp-b) + 58px); }
+.gamepad-layer .vp-bottom-bar {
+	position: fixed;
+	left: 10px; right: 10px;
+	bottom: var(--vp-b);
+	height: 54px;
+	padding: 4px 14px;
+	display: flex; align-items: center; justify-content: space-between;
+	pointer-events: auto;
+	touch-action: none;
+	background: oklch(0.14 0.02 255 / 0.58);
+	border: 1.5px solid oklch(0.76 0.12 245 / 0.85);
+	backdrop-filter: blur(4px);
 }
-.gamepad-layer .vp-dir { width: 40px; height: 40px; border-radius: 10px; font-size: 13px; }
-.gamepad-layer .vp-up    { left: 40px; top: 0; }
-.gamepad-layer .vp-down  { left: 40px; bottom: 0; }
-.gamepad-layer .vp-left  { left: 0; top: 40px; }
-.gamepad-layer .vp-right { right: 0; top: 40px; }
-.gamepad-layer .vp-abxy {
-	position: absolute; width: 144px; height: 144px;
-	right: var(--vp-r); bottom: calc(var(--vp-b) + 100px);
+.gamepad-layer .vp-bar-center,
+.gamepad-layer .vp-bar-right { display: flex; align-items: center; gap: 28px; }
+.gamepad-layer .vp-bar-btn {
+	width: 42px; height: 42px;
+	border: none; background: transparent;
+	color: oklch(0.98 0 0 / 0.92);
+	font-size: 20px;
+	pointer-events: auto;
+	touch-action: none;
 }
-.gamepad-layer .vp-face { width: 48px; height: 48px; border-radius: 50%; font-size: 17px; }
-.gamepad-layer .vp-y { left: 48px; top: 0; }
-.gamepad-layer .vp-a { left: 48px; bottom: 0; }
-.gamepad-layer .vp-x { left: 0; top: 48px; }
-.gamepad-layer .vp-b { right: 0; top: 48px; }
-.gamepad-layer .vp-mid {
-	position: absolute; left: 50%; bottom: var(--vp-b);
-	transform: translateX(-50%);
-	width: 156px; height: 40px;
+.gamepad-layer .vp-bar-btn.muted { color: oklch(0.72 0.2 25); }
+.gamepad-layer .vp-sys {
+	position: static;
+	width: auto; min-width: 68px; height: 42px;
+	padding: 0 10px;
+	border: none; background: transparent;
+	backdrop-filter: none;
+	flex-direction: column; gap: 1px;
 }
-.gamepad-layer .vp-mid .vp-ctl:nth-child(1) { left: 0; }
-.gamepad-layer .vp-mid .vp-ctl:nth-child(2) { left: 58px; }
-.gamepad-layer .vp-mid .vp-ctl:nth-child(3) { right: 0; }
+.gamepad-layer .vp-sys-lbl { font-size: 9px; letter-spacing: 0.08em; opacity: 0.78; }
+.gamepad-layer .vp-sys-ico { font-size: 16px; line-height: 1; }
+.gamepad-layer .vp-ps { font-size: 14px; letter-spacing: 0.04em; padding: 0 14px; }
 .vp-hint { font-size: 12px; color: oklch(0.7 0 0); margin-top: 6px; line-height: 1.4; }
 `;
 	document.head.appendChild(style);
