@@ -1,0 +1,32 @@
+name: Build vpad APK
+
+on:
+  workflow_dispatch: {}
+  push:
+    branches:
+      - ps-remote-hud-v0.30.0
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: Setup Node / Bun
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Build Android APK
+        run: |
+          # Replace with your repo's actual Tauri/Android build command
+          ls -la mobile
