@@ -1,21 +1,12 @@
 /**
  * vpad.js — on-screen (touch) game controller, game mode only.
  *
- * PS Remote Play-inspired translucent layer over the video: angled L2/L1 & R2/R1
- * shoulders, D-pad, △/○/✕/□ face diamond, analog sticks (+ L3/R3), and a bottom
- * utility bar (overlay, SHARE, PS, OPTIONS, mic mute, close). Toggled from the
- * overlay's Controllers section ("On-screen controller"; remembered per phone).
+ * Official PS Remote Play layout: enlarged teardrop L2/L1 & R1/R2 shoulders,
+ * large 4-way D-pad, △/○/✕/□ face diamond, and a full-width bottom bar
+ * (Settings, SHARE, PS, OPTIONS, Mic mute, Close).
  *
  * Wire: `send_gamepad` (input_cmds.rs) → `InputEvent::GamepadSlot` on the ACTIVE pane's
- * host, as an Xbox-family pad at host slot VPAD_IDX. Physical pads (pad_feed.rs) take
- * slots from 0 up, so the on-screen pad sits at the last of the host's 4 slots and
- * never collides with them. State is sent on change (coalesced per frame) and re-sent
- * every KEEPALIVE_MS (a lost datagram must not leave a button held). Hidden, a pane
- * switch, or the session's end → a neutral state + `send_gamepad_disconnect`.
- *
- * Buttons use pulsar-core's bits (input::types::button), the same as PadInput.kt.
- * Touches on the layer are kept away from the touch→host engine (app.js uiBlocked)
- * and from the 3-finger overlay gesture (overlay.js).
+ * host, as an Xbox-family pad at host slot VPAD_IDX.
  */
 
 import { invoke, hasTauri } from '../tauri.js';
@@ -27,16 +18,15 @@ const B = {
 	BACK: 1 << 6, START: 1 << 7, GUIDE: 1 << 8, L3: 1 << 9, R3: 1 << 10,
 	UP: 1 << 11, DOWN: 1 << 12, LEFT: 1 << 13, RIGHT: 1 << 14,
 };
-/** Host-side pad slot of the on-screen controller (the host emulates 4). */
+
 const VPAD_IDX = 3;
 const KEEPALIVE_MS = 1000;
-const DEADZONE = 0.08;
 const LS_ON = 'pulsar.vpad.on.v1';
 
-let _on = false;          // the user's toggle
-let _shown = false;       // layer live (on + game mode + in session)
+let _on = false;
+let _shown = false;
 let _layer = null;
-let _slot = null;         // session slot the current state went to
+let _slot = null;
 const _st = { buttons: 0, lx: 0, ly: 0, rx: 0, ry: 0, lt: 0, rt: 0 };
 let _dirty = false;
 let _raf = 0;
@@ -59,7 +49,7 @@ function _curSlot() {
 function _send() {
 	if (!hasTauri) return;
 	const slot = _curSlot();
-	if (_slot !== null && _slot !== slot) _release(_slot); // pane switch: free the old host's pad
+	if (_slot !== null && _slot !== slot) _release(_slot);
 	_slot = slot;
 	invoke('send_gamepad', {
 		slot, padIdx: VPAD_IDX,
@@ -68,7 +58,6 @@ function _send() {
 	}).catch(() => {});
 }
 
-/** Neutral + disconnect on `slot`'s host. */
 function _release(slot) {
 	if (!hasTauri || slot === null) return;
 	invoke('send_gamepad', { slot, padIdx: VPAD_IDX, buttons: 0, lx: 0, ly: 0, rx: 0, ry: 0, lt: 0, rt: 0, target: 'auto' })
@@ -93,7 +82,6 @@ function _setBit(bit, down) {
 
 // ── Controls ──────────────────────────────────────────────────────────────────
 
-/** Press-and-hold button: `apply(down)` on press / release. */
 function _wireButton(el, apply) {
 	let pid = null;
 	el.addEventListener('pointerdown', (e) => {
@@ -112,42 +100,6 @@ function _wireButton(el, apply) {
 	};
 	el.addEventListener('pointerup', up);
 	el.addEventListener('pointercancel', up);
-}
-
-/** Analog stick: drag inside the base → axes (up-positive Y, the wire convention). */
-function _wireStick(base, setAxes) {
-	const knob = base.querySelector('.vp-knob');
-	let pid = null;
-	const move = (e) => {
-		const r = base.getBoundingClientRect();
-		const rad = r.width / 2;
-		let dx = (e.clientX - (r.left + rad)) / rad;
-		let dy = (e.clientY - (r.top + rad)) / rad;
-		const m = Math.hypot(dx, dy);
-		if (m > 1) { dx /= m; dy /= m; }
-		knob.style.transform = 'translate(' + (dx * rad * 0.55) + 'px,' + (dy * rad * 0.55) + 'px)';
-		const ax = (v) => (Math.abs(v) < DEADZONE ? 0 : Math.round(v * 32767));
-		setAxes(ax(dx), ax(-dy));
-		_changed();
-	};
-	base.addEventListener('pointerdown', (e) => {
-		e.preventDefault();
-		pid = e.pointerId;
-		try { base.setPointerCapture(pid); } catch (_) {}
-		base.classList.add('on');
-		move(e);
-	});
-	base.addEventListener('pointermove', (e) => { if (e.pointerId === pid) move(e); });
-	const up = (e) => {
-		if (e.pointerId !== pid) return;
-		pid = null;
-		base.classList.remove('on');
-		knob.style.transform = '';
-		setAxes(0, 0);
-		_changed();
-	};
-	base.addEventListener('pointerup', up);
-	base.addEventListener('pointercancel', up);
 }
 
 function _emitBus(event, payload) {
@@ -190,43 +142,55 @@ function _build() {
 	_layer.className = 'gamepad-layer ps-remote-hud';
 	_layer.setAttribute('aria-hidden', 'true');
 	_layer.innerHTML = [
+		// Enlarged Left Shoulders (L2 outer-top, L1 inner-lower)
 		'<div class="vp-shoulders vp-shoulders-l">',
-		'<div class="vp-ctl vp-tear vp-l2" data-trig="l">L2</div>',
-		'<div class="vp-ctl vp-tear vp-l1" data-btn="LB">L1</div>',
+		'  <div class="vp-ctl vp-tear vp-l2" data-trig="l"><span>L2</span></div>',
+		'  <div class="vp-ctl vp-tear vp-l1" data-btn="LB"><span>L1</span></div>',
 		'</div>',
+
+		// Enlarged Right Shoulders (R2 outer-top, R1 inner-lower)
 		'<div class="vp-shoulders vp-shoulders-r">',
-		'<div class="vp-ctl vp-tear vp-r2" data-trig="r">R2</div>',
-		'<div class="vp-ctl vp-tear vp-r1" data-btn="RB">R1</div>',
+		'  <div class="vp-ctl vp-tear vp-r2" data-trig="r"><span>R2</span></div>',
+		'  <div class="vp-ctl vp-tear vp-r1" data-btn="RB"><span>R1</span></div>',
 		'</div>',
+
+		// Large D-pad
 		'<div class="vp-dpad">',
-		'<div class="vp-ctl vp-dir vp-up" data-btn="UP">▲</div>',
-		'<div class="vp-ctl vp-dir vp-left" data-btn="LEFT">◀</div>',
-		'<div class="vp-ctl vp-dir vp-right" data-btn="RIGHT">▶</div>',
-		'<div class="vp-ctl vp-dir vp-down" data-btn="DOWN">▼</div>',
+		'  <div class="vp-ctl vp-dir vp-up" data-btn="UP"></div>',
+		'  <div class="vp-ctl vp-dir vp-left" data-btn="LEFT"></div>',
+		'  <div class="vp-ctl vp-dir vp-right" data-btn="RIGHT"></div>',
+		'  <div class="vp-ctl vp-dir vp-down" data-btn="DOWN"></div>',
 		'</div>',
+
+		// Large Face Diamond (△ ○ ✕ □)
 		'<div class="vp-abxy">',
-		'<div class="vp-ctl vp-face vp-y" data-btn="Y">△</div>',
-		'<div class="vp-ctl vp-face vp-x" data-btn="X">□</div>',
-		'<div class="vp-ctl vp-face vp-b" data-btn="B">○</div>',
-		'<div class="vp-ctl vp-face vp-a" data-btn="A">✕</div>',
+		'  <div class="vp-ctl vp-face vp-y" data-btn="Y"><svg viewBox="0 0 24 24"><polygon points="12,5 20,19 4,19" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"/></svg></div>',
+		'  <div class="vp-ctl vp-face vp-x" data-btn="X"><svg viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"/></svg></div>',
+		'  <div class="vp-ctl vp-face vp-b" data-btn="B"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="7.5" fill="none" stroke="currentColor" stroke-width="2.2"/></svg></div>',
+		'  <div class="vp-ctl vp-face vp-a" data-btn="A"><svg viewBox="0 0 24 24"><path d="M6 6 L18 18 M18 6 L6 18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg></div>',
 		'</div>',
-		'<div class="vp-ctl vp-stick vp-ls" data-stick="l"><div class="vp-knob"></div></div>',
-		'<div class="vp-ctl vp-small vp-l3" data-btn="L3">L3</div>',
-		'<div class="vp-ctl vp-stick vp-rs" data-stick="r"><div class="vp-knob"></div></div>',
-		'<div class="vp-ctl vp-small vp-r3" data-btn="R3">R3</div>',
+
+		// Bottom Utility Bar
 		'<div class="vp-bottom-bar">',
-		'<button type="button" class="vp-bar-btn" data-bar="settings" aria-label="Settings">⚙</button>',
-		'<div class="vp-bar-center">',
-		'<div class="vp-ctl vp-sys" data-btn="BACK"><span class="vp-sys-lbl">SHARE</span><span class="vp-sys-ico">⧉</span></div>',
-		'<div class="vp-ctl vp-sys vp-ps" data-btn="GUIDE" aria-label="PS">PS</div>',
-		'<div class="vp-ctl vp-sys" data-btn="START"><span class="vp-sys-lbl">OPTIONS</span><span class="vp-sys-ico">≡</span></div>',
-		'</div>',
-		'<div class="vp-bar-right">',
-		'<button type="button" class="vp-bar-btn" data-bar="mic" aria-pressed="false" aria-label="Mute mic">🎙</button>',
-		'<button type="button" class="vp-bar-btn" data-bar="close" aria-label="Close">✕</button>',
-		'</div>',
+		'  <button type="button" class="vp-bar-btn" data-bar="settings" aria-label="Settings">',
+		'    <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.6 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.6a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09c-.66 0-1.25.4-1.51 1z"/></svg>',
+		'  </button>',
+		'  <div class="vp-bar-center">',
+		'    <div class="vp-ctl vp-sys" data-btn="BACK"><span class="vp-sys-lbl">SHARE</span><span class="vp-sys-pill"></span></div>',
+		'    <div class="vp-ctl vp-sys vp-ps" data-btn="GUIDE" aria-label="PS">PS</div>',
+		'    <div class="vp-ctl vp-sys" data-btn="START"><span class="vp-sys-lbl">OPTIONS</span><span class="vp-sys-pill"></span></div>',
+		'  </div>',
+		'  <div class="vp-bar-right">',
+		'    <button type="button" class="vp-bar-btn" data-bar="mic" aria-pressed="false" aria-label="Mute mic">',
+		'      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="9" y="3" width="6" height="10" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>',
+		'    </button>',
+		'    <button type="button" class="vp-bar-btn" data-bar="close" aria-label="Close">',
+		'      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>',
+		'    </button>',
+		'  </div>',
 		'</div>',
 	].join('');
+
 	_layer.querySelectorAll('[data-btn]').forEach((el) => {
 		const bit = B[el.dataset.btn];
 		_wireButton(el, (down) => _setBit(bit, down));
@@ -235,14 +199,7 @@ function _build() {
 		const key = el.dataset.trig === 'l' ? 'lt' : 'rt';
 		_wireButton(el, (down) => { _st[key] = down ? 255 : 0; _changed(); });
 	});
-	_layer.querySelectorAll('[data-stick]').forEach((el) => {
-		const left = el.dataset.stick === 'l';
-		_wireStick(el, (x, y) => {
-			if (left) { _st.lx = x; _st.ly = y; } else { _st.rx = x; _st.ry = y; }
-		});
-	});
 	_wireBarActions();
-	// No context menu / text selection from a long press on a control.
 	_layer.addEventListener('contextmenu', (e) => e.preventDefault());
 	if (!_layer.parentNode) document.body.appendChild(_layer);
 }
@@ -258,7 +215,6 @@ function _wanted() {
 function _neutral() {
 	_st.buttons = 0; _st.lx = 0; _st.ly = 0; _st.rx = 0; _st.ry = 0; _st.lt = 0; _st.rt = 0;
 	_layer?.querySelectorAll('.on').forEach((el) => el.classList.remove('on'));
-	_layer?.querySelectorAll('.vp-knob').forEach((k) => { k.style.transform = ''; });
 }
 
 function _sync() {
@@ -269,7 +225,7 @@ function _sync() {
 		_build();
 		document.body.classList.add('gamepad');
 		_neutral();
-		_send(); // plug the pad in on the host now, not at the first press
+		_send();
 		_keepalive = setInterval(() => { if (_shown) _send(); }, KEEPALIVE_MS);
 	} else {
 		document.body.classList.remove('gamepad');
@@ -313,118 +269,186 @@ function _register() {
 // ── Styles ────────────────────────────────────────────────────────────────────
 
 function _injectStyles() {
-	if (document.getElementById('vpad-styles')) return;
+	document.getElementById('vpad-styles')?.remove();
 	const style = document.createElement('style');
 	style.id = 'vpad-styles';
 	style.textContent = `
-.gamepad-layer {
-	--vp-l: max(18px, env(safe-area-inset-left, 0px));
-	--vp-r: max(18px, env(safe-area-inset-right, 0px));
-	--vp-t: max(14px, env(safe-area-inset-top, 0px));
-	--vp-b: max(10px, env(safe-area-inset-bottom, 0px));
+.gamepad-layer.ps-remote-hud {
+	--vp-l: max(22px, env(safe-area-inset-left, 0px));
+	--vp-r: max(22px, env(safe-area-inset-right, 0px));
+	--vp-t: max(18px, env(safe-area-inset-top, 0px));
+	--vp-b: max(8px, env(safe-area-inset-bottom, 0px));
+	position: fixed;
+	inset: 0;
+	pointer-events: none;
 	user-select: none;
 	-webkit-user-select: none;
+	z-index: 40;
 }
-.gamepad-layer .vp-ctl {
+.gamepad-layer.ps-remote-hud .vp-ctl {
 	position: absolute;
 	pointer-events: auto;
 	touch-action: none;
 	display: flex; align-items: center; justify-content: center;
-	background: oklch(0.98 0 0 / 0.08);
-	border: 1.5px solid oklch(0.98 0 0 / 0.55);
-	color: oklch(0.99 0 0 / 0.94);
-	font: 700 16px var(--font-sans);
+	background: radial-gradient(circle at center, rgba(255,255,255,0.06) 35%, rgba(210,230,255,0.22) 100%);
+	border: 2px solid rgba(220, 238, 255, 0.72);
+	box-shadow: inset 0 0 12px rgba(210, 235, 255, 0.28);
+	color: rgba(240, 248, 255, 0.92);
+	font: 700 26px var(--font-sans);
 	backdrop-filter: blur(2px);
 	-webkit-tap-highlight-color: transparent;
 }
-.gamepad-layer .vp-ctl.on {
-	background: oklch(0.78 0.13 210 / 0.48);
-	border-color: oklch(0.88 0.12 210 / 0.9);
+.gamepad-layer.ps-remote-hud .vp-ctl.on {
+	background: rgba(130, 195, 255, 0.42);
+	border-color: rgba(255, 255, 255, 0.98);
+	box-shadow: 0 0 16px rgba(150, 210, 255, 0.55);
 }
-.gamepad-layer .vp-shoulders {
-	position: absolute;
+
+/* Enlarged Teardrop Shoulders (L2/L1, R1/R2) */
+.gamepad-layer.ps-remote-hud .vp-shoulders {
+	position: fixed;
 	top: var(--vp-t);
-	display: flex;
-	align-items: center;
-	gap: 14px;
-}
-.gamepad-layer .vp-shoulders-l { left: var(--vp-l); transform: rotate(-32deg); transform-origin: top left; }
-.gamepad-layer .vp-shoulders-r { right: var(--vp-r); flex-direction: row-reverse; transform: rotate(32deg); transform-origin: top right; }
-.gamepad-layer .vp-tear {
-	position: relative;
-	width: 72px; height: 72px;
-	border-radius: 50% 50% 50% 14%;
-	font-size: 16px;
-}
-.gamepad-layer .vp-shoulders-r .vp-tear { border-radius: 50% 50% 14% 50%; }
-.gamepad-layer .vp-dpad {
-	position: absolute; width: 152px; height: 152px;
-	left: var(--vp-l); top: 39%; transform: translateY(-50%);
-}
-.gamepad-layer .vp-dir { width: 52px; height: 52px; border-radius: 14px; font-size: 16px; }
-.gamepad-layer .vp-up    { left: 50px; top: 0; }
-.gamepad-layer .vp-down  { left: 50px; bottom: 0; }
-.gamepad-layer .vp-left  { left: 0; top: 50px; }
-.gamepad-layer .vp-right { right: 0; top: 50px; }
-.gamepad-layer .vp-abxy {
-	position: absolute; width: 164px; height: 164px;
-	right: var(--vp-r); top: 39%; transform: translateY(-50%);
-}
-.gamepad-layer .vp-face { width: 54px; height: 54px; border-radius: 50%; font-size: 20px; }
-.gamepad-layer .vp-y { left: 55px; top: 0; }
-.gamepad-layer .vp-a { left: 55px; bottom: 0; }
-.gamepad-layer .vp-x { left: 0; top: 55px; }
-.gamepad-layer .vp-b { right: 0; top: 55px; }
-.gamepad-layer .vp-stick {
-	width: 96px; height: 96px; border-radius: 50%;
-	background: oklch(0.98 0 0 / 0.04);
-	border-style: dashed;
-}
-.gamepad-layer .vp-ls { left: calc(var(--vp-l) + 172px); bottom: calc(var(--vp-b) + 74px); }
-.gamepad-layer .vp-rs { right: calc(var(--vp-r) + 172px); bottom: calc(var(--vp-b) + 74px); }
-.gamepad-layer .vp-knob {
-	width: 38px; height: 38px; border-radius: 50%;
-	background: oklch(1 0 0 / 0.34);
+	width: 196px;
+	height: 158px;
 	pointer-events: none;
 }
-.gamepad-layer .vp-small { width: 42px; height: 34px; border-radius: 10px; font-size: 12px; }
-.gamepad-layer .vp-l3 { left: calc(var(--vp-l) + 199px); bottom: calc(var(--vp-b) + 58px); }
-.gamepad-layer .vp-r3 { right: calc(var(--vp-r) + 199px); bottom: calc(var(--vp-b) + 58px); }
-.gamepad-layer .vp-bottom-bar {
+.gamepad-layer.ps-remote-hud .vp-shoulders-l { left: var(--vp-l); }
+.gamepad-layer.ps-remote-hud .vp-shoulders-r { right: var(--vp-r); }
+
+.gamepad-layer.ps-remote-hud .vp-tear {
+	width: 96px;
+	height: 96px;
+	border-radius: 50% 50% 50% 16%;
+	font-size: 26px;
+}
+.gamepad-layer.ps-remote-hud .vp-tear span { display: inline-block; }
+
+.gamepad-layer.ps-remote-hud .vp-l2 {
+	left: 0; top: 0;
+	transform: rotate(-45deg);
+}
+.gamepad-layer.ps-remote-hud .vp-l2 span { transform: rotate(45deg); }
+
+.gamepad-layer.ps-remote-hud .vp-l1 {
+	left: 70px; top: 58px;
+	transform: rotate(45deg);
+}
+.gamepad-layer.ps-remote-hud .vp-l1 span { transform: rotate(-45deg); }
+
+.gamepad-layer.ps-remote-hud .vp-r2 {
+	right: 0; top: 0;
+	transform: rotate(-135deg);
+}
+.gamepad-layer.ps-remote-hud .vp-r2 span { transform: rotate(135deg); }
+
+.gamepad-layer.ps-remote-hud .vp-r1 {
+	right: 70px; top: 58px;
+	transform: rotate(135deg);
+}
+.gamepad-layer.ps-remote-hud .vp-r1 span { transform: rotate(-135deg); }
+
+/* Large D-pad */
+.gamepad-layer.ps-remote-hud .vp-dpad {
 	position: fixed;
-	left: 10px; right: 10px;
+	width: 168px;
+	height: 168px;
+	left: var(--vp-l);
+	bottom: calc(var(--vp-b) + 76px);
+}
+.gamepad-layer.ps-remote-hud .vp-dir {
+	width: 56px;
+	height: 56px;
+}
+.gamepad-layer.ps-remote-hud .vp-up    { left: 56px; top: 0;    border-radius: 16px 16px 24px 24px; }
+.gamepad-layer.ps-remote-hud .vp-down  { left: 56px; bottom: 0; border-radius: 24px 24px 16px 16px; }
+.gamepad-layer.ps-remote-hud .vp-left  { left: 0;    top: 56px; border-radius: 16px 24px 24px 16px; }
+.gamepad-layer.ps-remote-hud .vp-right { right: 0;   top: 56px; border-radius: 24px 16px 16px 24px; }
+
+/* Large Face Diamond (△ ○ ✕ □) */
+.gamepad-layer.ps-remote-hud .vp-abxy {
+	position: fixed;
+	width: 184px;
+	height: 184px;
+	right: var(--vp-r);
+	bottom: calc(var(--vp-b) + 68px);
+}
+.gamepad-layer.ps-remote-hud .vp-face {
+	width: 60px;
+	height: 60px;
+	border-radius: 50%;
+}
+.gamepad-layer.ps-remote-hud .vp-face svg { width: 34px; height: 34px; pointer-events: none; }
+.gamepad-layer.ps-remote-hud .vp-y { left: 62px; top: 0; }
+.gamepad-layer.ps-remote-hud .vp-a { left: 62px; bottom: 0; }
+.gamepad-layer.ps-remote-hud .vp-x { left: 0;    top: 62px; }
+.gamepad-layer.ps-remote-hud .vp-b { right: 0;   top: 62px; }
+
+/* Bottom Utility Bar */
+.gamepad-layer.ps-remote-hud .vp-bottom-bar {
+	position: fixed;
+	left: 10px;
+	right: 10px;
 	bottom: var(--vp-b);
-	height: 54px;
-	padding: 4px 14px;
-	display: flex; align-items: center; justify-content: space-between;
+	height: 52px;
+	padding: 0 18px;
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
 	pointer-events: auto;
 	touch-action: none;
-	background: oklch(0.14 0.02 255 / 0.58);
-	border: 1.5px solid oklch(0.76 0.12 245 / 0.85);
-	backdrop-filter: blur(4px);
+	background: rgba(8, 12, 20, 0.72);
+	border: 1.5px solid rgba(185, 220, 255, 0.85);
+	box-shadow: inset 0 0 8px rgba(150, 205, 255, 0.2);
+	border-radius: 4px;
 }
-.gamepad-layer .vp-bar-center,
-.gamepad-layer .vp-bar-right { display: flex; align-items: center; gap: 28px; }
-.gamepad-layer .vp-bar-btn {
-	width: 42px; height: 42px;
-	border: none; background: transparent;
-	color: oklch(0.98 0 0 / 0.92);
-	font-size: 20px;
+.gamepad-layer.ps-remote-hud .vp-bar-center,
+.gamepad-layer.ps-remote-hud .vp-bar-right {
+	display: flex;
+	align-items: center;
+	gap: 32px;
+}
+.gamepad-layer.ps-remote-hud .vp-bar-btn {
+	width: 40px;
+	height: 40px;
+	border: none;
+	background: transparent;
+	color: rgba(235, 245, 255, 0.9);
+	display: flex; align-items: center; justify-content: center;
 	pointer-events: auto;
 	touch-action: none;
 }
-.gamepad-layer .vp-bar-btn.muted { color: oklch(0.72 0.2 25); }
-.gamepad-layer .vp-sys {
+.gamepad-layer.ps-remote-hud .vp-bar-btn.muted { color: #ff6b6b; }
+.gamepad-layer.ps-remote-hud .vp-sys {
 	position: static;
-	width: auto; min-width: 68px; height: 42px;
-	padding: 0 10px;
-	border: none; background: transparent;
+	width: auto;
+	min-width: 64px;
+	height: 44px;
+	border: none;
+	background: transparent;
+	box-shadow: none;
 	backdrop-filter: none;
-	flex-direction: column; gap: 1px;
+	flex-direction: column;
+	gap: 3px;
 }
-.gamepad-layer .vp-sys-lbl { font-size: 9px; letter-spacing: 0.08em; opacity: 0.78; }
-.gamepad-layer .vp-sys-ico { font-size: 16px; line-height: 1; }
-.gamepad-layer .vp-ps { font-size: 14px; letter-spacing: 0.04em; padding: 0 14px; }
+.gamepad-layer.ps-remote-hud .vp-sys-lbl {
+	font-size: 9px;
+	font-weight: 600;
+	letter-spacing: 0.08em;
+	color: rgba(230, 240, 255, 0.78);
+}
+.gamepad-layer.ps-remote-hud .vp-sys-pill {
+	width: 11px;
+	height: 20px;
+	border-radius: 6px;
+	border: 1.5px solid rgba(230, 240, 255, 0.85);
+	background: rgba(255, 255, 255, 0.08);
+}
+.gamepad-layer.ps-remote-hud .vp-ps {
+	font-size: 16px;
+	font-weight: 800;
+	letter-spacing: 0.04em;
+	padding: 0 12px;
+}
 .vp-hint { font-size: 12px; color: oklch(0.7 0 0); margin-top: 6px; line-height: 1.4; }
 `;
 	document.head.appendChild(style);
@@ -441,11 +465,8 @@ if (!_register()) {
 (function wireBus() {
 	const bus = window.__pulsarBus;
 	if (!bus || typeof bus.on !== 'function') { setTimeout(wireBus, 300); return; }
-	// session.js sets body.in-session / data-mode around these: re-check right after.
 	bus.on('session-started', () => setTimeout(_sync, 0));
 	bus.on('session-ended', () => setTimeout(_sync, 0));
 	bus.on('mode-changed', () => setTimeout(_sync, 0));
-	// Game pane → game pane keeps the layer up (no mode change): move the pad to the new
-	// host now (_send releases the old one) instead of at the next keepalive.
 	bus.on('active-pane-changed', () => setTimeout(() => { if (_shown) _send(); }, 0));
 })();
