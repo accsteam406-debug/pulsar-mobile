@@ -9,6 +9,9 @@ on:
 jobs:
   build-apk:
     runs-on: ubuntu-latest
+    env:
+      ANDROID_HOME: /usr/local/lib/android/sdk
+      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -23,12 +26,10 @@ jobs:
         with:
           node-version: 20
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-        with:
-          cmdline-tools-version: "16.0"
-          api-level: 36
-          build-tools-version: "36.0.0"
+      - name: Accept Android SDK licenses
+        run: |
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager --list_installed
 
       - name: Check vpad.js syntax
         run: node --check mobile/ui/js/session/vpad.js
@@ -36,7 +37,6 @@ jobs:
       - name: Build Android APK
         run: |
           cd mobile
-          # Replace with your repo's actual APK command if different (e.g. npm/bun tauri android build --debug)
           if [ -f package.json ]; then
             npm ci || npm install
             npx tauri android build --debug --target aarch64 || true
