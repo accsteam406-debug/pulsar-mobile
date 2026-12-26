@@ -2,7 +2,8 @@
  * vpad.js — on-screen (touch) game controller, game mode only.
  *
  * Responsive PS Remote Play layout tuned for 20:9 Android phones
- * (OnePlus Nord 5, Samsung Galaxy S/A series) with collapsible bottom bar.
+ * (OnePlus Nord 5, Samsung Galaxy S/A series) with dynamic auto-hiding
+ * circular analog sticks and a collapsible bottom bar.
  */
 
 import { invoke, hasTauri } from '../tauri.js';
@@ -17,6 +18,9 @@ const B = {
 
 const VPAD_IDX = 3;
 const KEEPALIVE_MS = 1000;
+const STICK_IDLE_MS = 3500;
+const STICK_SCALE = 32767;
+const INVERT_Y = true; // Flip to false if up/down is reversed on your host
 const LS_ON = 'pulsar.vpad.on.v1';
 const LS_BAR_HIDDEN = 'pulsar.vpad.barHidden.v1';
 
@@ -30,6 +34,7 @@ let _raf = 0;
 let _keepalive = null;
 let _micMuted = false;
 let _barHidden = false;
+let _stickResets = [];
 
 function _loadPref() {
 	try { return localStorage.getItem(LS_ON) === '1'; } catch (_) { return false; }
@@ -106,6 +111,118 @@ function _wireButton(el, apply) {
 	el.addEventListener('pointercancel', up);
 }
 
+function _wireDynamicStick(zoneEl, stickEl, side) {
+	const nub = stickEl.querySelector('.vp-stick-nub');
+	const xKey = side === 'l' ? 'lx' : 'rx';
+	const yKey = side === 'l' ? 'ly' : 'ry';
+	const clickBit = side === 'l' ? B.L3 : B.R3;
+
+	let pid = null;
+	let cx = 0;
+	let cy = 0;
+	let maxR = 44;
+	let hideTimer = null;
+	let lastTapEnd = 0;
+	let downTime = 0;
+	let clicking = false;
+
+	function scheduleHide() {
+		clearTimeout(hideTimer);
+		hideTimer = setTimeout(() => {
+			if (pid === null) stickEl.classList.remove('visible');
+		}, STICK_IDLE_MS);
+	}
+
+	function setAxes(nx, ny) {
+		const sx = Math.round(nx * STICK_SCALE);
+		const sy = Math.round((INVERT_Y ? -ny : ny) * STICK_SCALE);
+		if (_st[xKey] !== sx || _st[yKey] !== sy) {
+			_st[xKey] = sx;
+			_st[yKey] = sy;
+			_changed();
+		}
+	}
+
+	function reset() {
+		clearTimeout(hideTimer);
+		pid = null;
+		if (clicking) {
+			clicking = false;
+			_setBit(clickBit, false);
+		}
+		stickEl.classList.remove('active');
+		nub.style.transform = 'translate(0px, 0px)';
+		setAxes(0, 0);
+	}
+
+	_stickResets.push(() => {
+		reset();
+		stickEl.classList.remove('visible');
+	});
+
+	zoneEl.addEventListener('pointerdown', (e) => {
+		if (pid !== null) return;
+		e.preventDefault();
+		pid = e.pointerId;
+		downTime = performance.now();
+		try { zoneEl.setPointerCapture(pid); } catch (_) {}
+
+		clearTimeout(hideTimer);
+
+		const rect = stickEl.getBoundingClientRect();
+		const r = (rect.width || 104) / 2;
+		maxR = r * 0.62;
+
+		// Clamp center so the circular ring stays inside the screen
+		const pad = r + 8;
+		cx = Math.max(pad, Math.min(window.innerWidth - pad, e.clientX));
+		cy = Math.max(pad, Math.min(window.innerHeight - pad, e.clientY));
+
+		stickEl.style.left = `${cx - r}px`;
+		stickEl.style.top = `${cy - r}px`;
+		stickEl.classList.add('visible', 'active');
+		nub.style.transform = 'translate(0px, 0px)';
+
+		// Double-tap-and-hold triggers L3 / R3
+		if (downTime - lastTapEnd < 260) {
+			clicking = true;
+			_setBit(clickBit, true);
+			if (navigator.vibrate) { try { navigator.vibrate(10); } catch (_) {} }
+		}
+	});
+
+	zoneEl.addEventListener('pointermove', (e) => {
+		if (e.pointerId !== pid) return;
+		e.preventDefault();
+		let dx = e.clientX - cx;
+		let dy = e.clientY - cy;
+		const dist = Math.hypot(dx, dy);
+		if (dist > maxR) {
+			const scale = maxR / dist;
+			dx *= scale;
+			dy *= scale;
+		}
+		nub.style.transform = `translate(${dx}px, ${dy}px)`;
+		setAxes(dx / maxR, dy / maxR);
+	});
+
+	const end = (e) => {
+		if (e.pointerId !== pid) return;
+		const heldMs = performance.now() - downTime;
+		const moved = Math.hypot(e.clientX - cx, e.clientY - cy);
+		if (!clicking && heldMs < 180 && moved < 14) {
+			lastTapEnd = performance.now();
+		} else {
+			lastTapEnd = 0;
+		}
+		reset();
+		scheduleHide();
+	};
+
+	zoneEl.addEventListener('pointerup', end);
+	zoneEl.addEventListener('pointercancel', end);
+}
+
 function _emitBus(event, payload) {
 	const bus = window.__pulsarBus;
 	if (bus && typeof bus.emit === 'function') {
@@ -156,11 +273,20 @@ function _wireBarActions() {
 function _build() {
 	if (_layer) return;
 	_injectStyles();
+	_stickResets = [];
 	_barHidden = _loadBarHidden();
 	_layer = document.querySelector('.gamepad-layer') || document.createElement('div');
 	_layer.className = 'gamepad-layer ps-remote-hud';
 	_layer.setAttribute('aria-hidden', 'true');
 	_layer.innerHTML = [
+		// Dynamic Analog Stick Touch Zones (underneath buttons)
+		'<div class="vp-stick-zone vp-stick-zone-l" data-zone="l"></div>',
+		'<div class="vp-stick-zone vp-stick-zone-r" data-zone="r"></div>',
+
+		// Dynamic Circular Analog Sticks (auto-hide when idle)
+		'<div class="vp-stick vp-stick-l" data-stick="l"><div class="vp-stick-nub"></div></div>',
+		'<div class="vp-stick vp-stick-r" data-stick="r"><div class="vp-stick-nub"></div></div>',
+
 		// Left Shoulders (L2 outer-top, L1 inner-lower)
 		'<div class="vp-shoulders vp-shoulders-l">',
 		'  <div class="vp-ctl vp-tear vp-l2" data-trig="l"><span>L2</span></div>',
@@ -221,6 +347,18 @@ function _build() {
 		const key = el.dataset.trig === 'l' ? 'lt' : 'rt';
 		_wireButton(el, (down) => { _st[key] = down ? 255 : 0; _changed(); });
 	});
+
+	_wireDynamicStick(
+		_layer.querySelector('[data-zone="l"]'),
+		_layer.querySelector('[data-stick="l"]'),
+		'l'
+	);
+	_wireDynamicStick(
+		_layer.querySelector('[data-zone="r"]'),
+		_layer.querySelector('[data-stick="r"]'),
+		'r'
+	);
+
 	_wireBarActions();
 	_applyBarState();
 	_layer.addEventListener('contextmenu', (e) => e.preventDefault());
@@ -236,6 +374,7 @@ function _wanted() {
 }
 
 function _neutral() {
+	_stickResets.forEach((fn) => fn());
 	_st.buttons = 0; _st.lx = 0; _st.ly = 0; _st.rx = 0; _st.ry = 0; _st.lt = 0; _st.rt = 0;
 	_layer?.querySelectorAll('.on').forEach((el) => el.classList.remove('on'));
 }
@@ -304,6 +443,7 @@ function _injectStyles() {
 	--tear-sz: clamp(58px, 16.5vh, 78px);
 	--pad-sz: clamp(120px, 34vh, 152px);
 	--btn-sz: clamp(40px, 11.2vh, 52px);
+	--stick-sz: clamp(92px, 26vh, 122px);
 	position: fixed;
 	inset: 0;
 	pointer-events: none;
@@ -311,6 +451,55 @@ function _injectStyles() {
 	-webkit-user-select: none;
 	z-index: 40;
 }
+
+/* Dynamic Analog Stick Touch Zones (sit below buttons) */
+.gamepad-layer.ps-remote-hud .vp-stick-zone {
+	position: fixed;
+	top: 28%;
+	bottom: 48px;
+	width: 44%;
+	pointer-events: auto;
+	touch-action: none;
+	z-index: 1;
+}
+.gamepad-layer.ps-remote-hud .vp-stick-zone-l { left: 0; }
+.gamepad-layer.ps-remote-hud .vp-stick-zone-r { right: 0; }
+
+/* Dynamic Circular Analog Sticks */
+.gamepad-layer.ps-remote-hud .vp-stick {
+	position: fixed;
+	width: var(--stick-sz);
+	height: var(--stick-sz);
+	border-radius: 50%;
+	border: 1.8px solid rgba(220, 238, 255, 0.58);
+	background: radial-gradient(circle at center, rgba(255,255,255,0.03) 40%, rgba(210,230,255,0.14) 100%);
+	box-shadow: inset 0 0 12px rgba(210, 235, 255, 0.18);
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	pointer-events: none;
+	opacity: 0;
+	transition: opacity 0.25s ease;
+	z-index: 2;
+}
+.gamepad-layer.ps-remote-hud .vp-stick.visible {
+	opacity: 0.85;
+	transition: opacity 0.1s ease;
+}
+.gamepad-layer.ps-remote-hud .vp-stick.active {
+	opacity: 1;
+	border-color: rgba(235, 245, 255, 0.9);
+}
+.gamepad-layer.ps-remote-hud .vp-stick-nub {
+	width: 44%;
+	height: 44%;
+	border-radius: 50%;
+	background: radial-gradient(circle at center, rgba(230,242,255,0.48) 0%, rgba(190,220,255,0.28) 100%);
+	border: 1.5px solid rgba(235, 246, 255, 0.85);
+	box-shadow: 0 0 10px rgba(150, 210, 255, 0.35);
+	will-change: transform;
+}
+
 .gamepad-layer.ps-remote-hud .vp-ctl {
 	position: absolute;
 	pointer-events: auto;
@@ -337,6 +526,7 @@ function _injectStyles() {
 	width: calc(var(--tear-sz) * 2.15);
 	height: calc(var(--tear-sz) * 1.65);
 	pointer-events: none;
+	z-index: 5;
 }
 .gamepad-layer.ps-remote-hud .vp-shoulders-l { left: var(--vp-l); }
 .gamepad-layer.ps-remote-hud .vp-shoulders-r { right: var(--vp-r); }
@@ -381,6 +571,7 @@ function _injectStyles() {
 	height: var(--pad-sz);
 	left: var(--vp-l);
 	bottom: calc(var(--vp-b) + 10px);
+	z-index: 5;
 }
 .gamepad-layer.ps-remote-hud .vp-dir {
 	width: var(--btn-sz);
@@ -398,6 +589,7 @@ function _injectStyles() {
 	height: calc(var(--pad-sz) + 8px);
 	right: var(--vp-r);
 	bottom: calc(var(--vp-b) + 6px);
+	z-index: 5;
 }
 .gamepad-layer.ps-remote-hud .vp-face {
 	width: calc(var(--btn-sz) + 4px);
@@ -428,6 +620,7 @@ function _injectStyles() {
 	border: 1.5px solid rgba(185, 220, 255, 0.8);
 	box-shadow: inset 0 0 8px rgba(150, 205, 255, 0.2);
 	border-radius: 8px;
+	z-index: 6;
 }
 .gamepad-layer.ps-remote-hud.bar-hidden .vp-bottom-bar {
 	display: none;
@@ -449,6 +642,7 @@ function _injectStyles() {
 	justify-content: center;
 	pointer-events: auto;
 	touch-action: none;
+	z-index: 6;
 }
 .gamepad-layer.ps-remote-hud.bar-hidden .vp-bar-handle {
 	display: flex;
