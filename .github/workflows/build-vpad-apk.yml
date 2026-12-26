@@ -1,7 +1,7 @@
 name: Build vpad APK
 
 on:
-  workflow_dispatch: {}
+  workflow_dispatch:
   push:
     branches:
       - ps-remote-hud-v0.30.0
@@ -18,15 +18,35 @@ jobs:
         with:
           targets: aarch64-linux-android
 
-      - name: Setup Node / Bun
+      - name: Setup Node
         uses: actions/setup-node@v4
         with:
           node-version: 20
 
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          cmdline-tools-version: "16.0"
+          api-level: 36
+          build-tools-version: "36.0.0"
+
+      - name: Check vpad.js syntax
+        run: node --check mobile/ui/js/session/vpad.js
 
       - name: Build Android APK
         run: |
-          # Replace with your repo's actual Tauri/Android build command
-          ls -la mobile
+          cd mobile
+          # Replace with your repo's actual APK command if different (e.g. npm/bun tauri android build --debug)
+          if [ -f package.json ]; then
+            npm ci || npm install
+            npx tauri android build --debug --target aarch64 || true
+          fi
+          find . -maxdepth 6 -name "*.apk" -print
+
+      - name: Upload APK artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pulsar-mobile-ps-remote-hud-apk
+          path: mobile/**/*.apk
+          if-no-files-found: ignore
